@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 import argparse
 import glob
+import multiprocessing
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +40,21 @@ class MatchResult:
     fuzzy_hit: bool
 
 
+@dataclass
+class ScanConfig:
+    variants: list[str]
+    dpi: int
+    tesseract_lang: str
+    tesseract_psm: int
+    intel_gpu: bool
+
+
+@dataclass
+class OpenCLStatus:
+    usable: bool
+    reasons: list[str]
+
+
 def normalize_spaces(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
@@ -60,6 +78,41 @@ def check_tesseract_hindi_lang() -> None:
         )
 
 
+def detect_opencl_status() -> OpenCLStatus:
+    reasons: list[str] = []
+
+    proc = subprocess.run(
+        ["tesseract", "--version"], capture_output=True, text=True, check=False
+    )
+    output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    lower = output.lower()
+    has_opencl_in_tesseract = "opencl" in lower
+
+    if not has_opencl_in_tesseract:
+        reasons.append(
+            "tesseract --version did not report OpenCL (build may be CPU-only)"
+        )
+
+    if shutil.which("clinfo") is None:
+        reasons.append("clinfo is not installed")
+        clinfo_has_device = False
+    else:
+        clinfo_proc = subprocess.run(
+            ["clinfo", "-l"], capture_output=True, text=True, check=False
+        )
+        cl_lower = ((clinfo_proc.stdout or "") + "\n" + (clinfo_proc.stderr or "")).lower()
+        clinfo_has_device = "device" in cl_lower
+        if not clinfo_has_device:
+            reasons.append("clinfo found no OpenCL devices")
+
+    render_node = Path("/dev/dri/renderD128")
+    if not render_node.exists():
+        reasons.append("/dev/dri/renderD128 not found")
+
+    usable = has_opencl_in_tesseract and clinfo_has_device and render_node.exists()
+    return OpenCLStatus(usable=usable, reasons=reasons)
+
+
 def get_page_count(pdf_path: Path) -> int:
     proc = subprocess.run(
         ["pdfinfo", str(pdf_path)], capture_output=True, text=True, check=False
@@ -68,45 +121,53 @@ def get_page_count(pdf_path: Path) -> int:
     return int(match.group(1)) if match else 0
 
 
-def ocr_page(pdf_path: Path, page_num: int, tmp_dir: Path, dpi: int) -> str:
-    img_base = tmp_dir / f"page_{page_num}"
-    img_path = img_base.with_suffix(".png")
+def build_tesseract_env(intel_gpu: bool) -> dict[str, str]:
+    env = os.environ.copy()
+    # Avoid thread over-subscription when running many OCR workers.
+    env.setdefault("OMP_THREAD_LIMIT", "1")
 
+    if intel_gpu:
+        # Best-effort OpenCL hints; used only when the local Tesseract build supports OpenCL.
+        env.setdefault("TESSERACT_OPENCL", "1")
+        env.setdefault("TESSERACT_OPENCL_DEVICE", "GPU")
+
+    return env
+
+
+def render_pdf_pages(pdf_path: Path, tmp_dir: Path, dpi: int) -> None:
+    # Rendering all pages in one poppler call is usually much faster than one call per page.
+    out_prefix = tmp_dir / "page"
     subprocess.run(
-        [
-            "pdftoppm",
-            "-f",
-            str(page_num),
-            "-l",
-            str(page_num),
-            "-r",
-            str(dpi),
-            "-png",
-            "-singlefile",
-            str(pdf_path),
-            str(img_base),
-        ],
+        ["pdftoppm", "-r", str(dpi), "-png", str(pdf_path), str(out_prefix)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
 
-    if not img_path.exists():
-        return ""
 
+def ocr_image(img_path: Path, cfg: ScanConfig) -> str:
     proc = subprocess.run(
-        ["tesseract", str(img_path), "stdout", "-l", "hin+eng", "--psm", "6"],
+        [
+            "tesseract",
+            str(img_path),
+            "stdout",
+            "-l",
+            cfg.tesseract_lang,
+            "--psm",
+            str(cfg.tesseract_psm),
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
         encoding="utf-8",
         errors="ignore",
+        env=build_tesseract_env(cfg.intel_gpu),
         check=False,
     )
     return proc.stdout or ""
 
 
-def scan_pdf(pdf_path: Path, variants: list[str], dpi: int) -> MatchResult:
+def scan_pdf(pdf_path: Path, cfg: ScanConfig) -> MatchResult:
     exact_hit_set: set[str] = set()
     fuzzy_hit = False
 
@@ -117,9 +178,14 @@ def scan_pdf(pdf_path: Path, variants: list[str], dpi: int) -> MatchResult:
     with tempfile.TemporaryDirectory(prefix="ocr_one_pdf_") as tmp:
         tmp_dir = Path(tmp)
 
-        norm_variants = {v: normalize_spaces(v) for v in variants}
-        for page_num in range(1, total_pages + 1):
-            ocr_text = ocr_page(pdf_path, page_num, tmp_dir, dpi=dpi)
+        render_pdf_pages(pdf_path, tmp_dir, dpi=cfg.dpi)
+        images = sorted(tmp_dir.glob("page-*.png"))
+        if not images:
+            return MatchResult(pdf_path=pdf_path, exact_hits=[], fuzzy_hit=False)
+
+        norm_variants = {v: normalize_spaces(v) for v in cfg.variants}
+        for img_path in images:
+            ocr_text = ocr_image(img_path, cfg)
             if not ocr_text:
                 continue
 
@@ -136,6 +202,11 @@ def scan_pdf(pdf_path: Path, variants: list[str], dpi: int) -> MatchResult:
         exact_hits=sorted(exact_hit_set),
         fuzzy_hit=fuzzy_hit,
     )
+
+
+def scan_pdf_worker(args: tuple[str, ScanConfig]) -> MatchResult:
+    pdf_path_str, cfg = args
+    return scan_pdf(Path(pdf_path_str), cfg)
 
 
 def parse_args() -> argparse.Namespace:
@@ -159,6 +230,23 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=200,
         help="Rasterization DPI for OCR (higher = slower, default: 200)",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=max(1, (multiprocessing.cpu_count() or 2) - 1),
+        help="Number of parallel OCR workers (default: cpu_count - 1)",
+    )
+    parser.add_argument(
+        "--intel-gpu",
+        action="store_true",
+        help="Best-effort OpenCL hints for Tesseract on Intel iGPU (falls back to CPU if unsupported)",
+    )
+    parser.add_argument(
+        "--psm",
+        type=int,
+        default=6,
+        help="Tesseract page segmentation mode (default: 6)",
     )
     parser.add_argument(
         "--variant",
@@ -210,6 +298,15 @@ def main() -> int:
         return 2
 
     variants = DEFAULT_VARIANTS + [v for v in args.variant if v]
+    jobs = max(1, args.jobs)
+
+    cfg = ScanConfig(
+        variants=variants,
+        dpi=args.dpi,
+        tesseract_lang="hin+eng",
+        tesseract_psm=args.psm,
+        intel_gpu=args.intel_gpu,
+    )
 
     pdf_dir = args.pdf_dir
     pattern = str(pdf_dir / args.glob_pattern)
@@ -219,10 +316,37 @@ def main() -> int:
         print(f"No PDFs found for pattern: {pattern}")
         return 1
 
+    if args.intel_gpu:
+        status = detect_opencl_status()
+        if status.usable:
+            print("OCR device: GPU (Intel/OpenCL hints enabled)")
+        else:
+            print(
+                "OCR device: CPU (OpenCL requirements not fully met; continuing with CPU fallback)"
+            )
+            for reason in status.reasons:
+                print(f"  - {reason}")
+            print("  - Suggested (Fedora): sudo dnf install -y clinfo intel-compute-runtime")
+    else:
+        print("OCR device: CPU (--intel-gpu not set)")
+
+    print(f"Scanning {len(pdf_files)} PDFs with {jobs} worker(s)...")
+
     results: list[MatchResult] = []
-    for pdf_path in pdf_files:
-        print(f"Scanning {pdf_path} ...")
-        results.append(scan_pdf(pdf_path, variants=variants, dpi=args.dpi))
+    with ProcessPoolExecutor(max_workers=jobs) as ex:
+        futures = {
+            ex.submit(scan_pdf_worker, (str(pdf_path), cfg)): pdf_path for pdf_path in pdf_files
+        }
+        for fut in as_completed(futures):
+            pdf_path = futures[fut]
+            try:
+                res = fut.result()
+                results.append(res)
+                print(f"Completed {pdf_path}")
+            except Exception as exc:
+                print(f"ERROR scanning {pdf_path}: {exc}", file=sys.stderr)
+
+    results.sort(key=lambda r: str(r.pdf_path))
 
     report = build_report(results)
     print(report)

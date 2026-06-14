@@ -53,6 +53,18 @@ Run OCR scan:
 python ocr_search.py --pdf-dir ./pdfs --glob "part_*.pdf" --report ./ocr_report.txt
 ```
 
+Use multiple CPU cores (default is cpu_count - 1):
+
+```bash
+python ocr_search.py --jobs 8
+```
+
+Best-effort Intel Iris GPU/OpenCL mode (depends on your Tesseract build):
+
+```bash
+python ocr_search.py --intel-gpu --jobs 8
+```
+
 Add custom variant(s):
 
 ```bash
