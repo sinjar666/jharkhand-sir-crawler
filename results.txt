@@ -1,0 +1,18 @@
+OCR_RESULTS_START
+pdfs/part_43.pdf => <fuzzy>, गायत्री
+pdfs/part_44.pdf => <fuzzy>, गायत्री
+pdfs/part_45.pdf => <fuzzy>, गायत्री
+pdfs/part_46.pdf => <fuzzy>, गायत्री
+pdfs/part_47.pdf => <fuzzy>, गायत्री
+pdfs/part_48.pdf => <fuzzy>, गायत्री
+pdfs/part_49.pdf => <fuzzy>, गायत्री
+pdfs/part_50.pdf => <fuzzy>, गायत्री, गायत्री देवी
+pdfs/part_51.pdf => <fuzzy>, गायत्री
+pdfs/part_55.pdf => <fuzzy>, गायत्री
+pdfs/part_57.pdf => <fuzzy>, गायत्री
+pdfs/part_58.pdf => <fuzzy>, गायत्री
+pdfs/part_59.pdf => <fuzzy>, गायत्री
+pdfs/part_60.pdf => <fuzzy>, गायत्री
+pdfs/part_61.pdf => <fuzzy>, गायत्री
+pdfs/part_62.pdf => <fuzzy>, गायत्री
+OCR_RESULTS_END

@@ -70,3 +70,16 @@ Add custom variant(s):
 ```bash
 python ocr_search.py --variant "गायत्रि" --variant "गायत्री कुमारी"
 ```
+
+## OCR Search With Sambandh=पति And Ramkamal Mukhopadhyay
+
+This script is a specialized copy that searches for records where:
+- Gayatri transliteration appears
+- relation token includes `पति`
+- Ramkamal Mukhopadhyay transliteration appears in related context (column-heuristic)
+
+Run:
+
+```bash
+python ocr_search_pati.py --pdf-dir ./pdfs --glob "part_*.pdf" --report ./results_pati.txt
+```

@@ -38,6 +38,7 @@ class MatchResult:
     pdf_path: Path
     exact_hits: list[str]
     fuzzy_hit: bool
+    line_hits: list[tuple[int, str, str]]
 
 
 @dataclass
@@ -183,10 +184,11 @@ def ocr_image(img_path: Path, cfg: ScanConfig) -> str:
 def scan_pdf(pdf_path: Path, cfg: ScanConfig) -> MatchResult:
     exact_hit_set: set[str] = set()
     fuzzy_hit = False
+    line_hit_set: set[tuple[int, str, str]] = set()
 
     total_pages = get_page_count(pdf_path)
     if total_pages <= 0:
-        return MatchResult(pdf_path=pdf_path, exact_hits=[], fuzzy_hit=False)
+        return MatchResult(pdf_path=pdf_path, exact_hits=[], fuzzy_hit=False, line_hits=[])
 
     with tempfile.TemporaryDirectory(prefix="ocr_one_pdf_") as tmp:
         tmp_dir = Path(tmp)
@@ -194,10 +196,13 @@ def scan_pdf(pdf_path: Path, cfg: ScanConfig) -> MatchResult:
         render_pdf_pages(pdf_path, tmp_dir, dpi=cfg.dpi)
         images = sorted(tmp_dir.glob("page-*.png"))
         if not images:
-            return MatchResult(pdf_path=pdf_path, exact_hits=[], fuzzy_hit=False)
+            return MatchResult(pdf_path=pdf_path, exact_hits=[], fuzzy_hit=False, line_hits=[])
 
         norm_variants = {v: normalize_spaces(v) for v in cfg.variants}
         for img_path in images:
+            page_match = re.search(r"page-(\d+)\.png$", img_path.name)
+            page_num = int(page_match.group(1)) if page_match else -1
+
             ocr_text = ocr_image(img_path, cfg)
             if not ocr_text:
                 continue
@@ -210,10 +215,32 @@ def scan_pdf(pdf_path: Path, cfg: ScanConfig) -> MatchResult:
             if FUZZY_PATTERN.search(ocr_text):
                 fuzzy_hit = True
 
+            for line in ocr_text.splitlines():
+                clean_line = line.strip()
+                if not clean_line:
+                    continue
+
+                normalized_line = normalize_spaces(clean_line)
+                matched_variants = [
+                    variant
+                    for variant, norm_variant in norm_variants.items()
+                    if norm_variant and norm_variant in normalized_line
+                ]
+                matched_fuzzy = bool(FUZZY_PATTERN.search(clean_line))
+                if not matched_variants and not matched_fuzzy:
+                    continue
+
+                labels = list(matched_variants)
+                if matched_fuzzy:
+                    labels.append("<fuzzy>")
+                label = ", ".join(labels)
+                line_hit_set.add((page_num, label, clean_line))
+
     return MatchResult(
         pdf_path=pdf_path,
         exact_hits=sorted(exact_hit_set),
         fuzzy_hit=fuzzy_hit,
+        line_hits=sorted(line_hit_set, key=lambda x: (x[0], x[1], x[2])),
     )
 
 
@@ -290,6 +317,8 @@ def build_report(results: list[MatchResult]) -> str:
             if result.fuzzy_hit:
                 parts.append("fuzzy=yes")
             lines.append(f"{result.pdf_path}: " + " | ".join(parts))
+            for page_num, label, line_text in result.line_hits:
+                lines.append(f"  page={page_num} | {label} | line={line_text}")
 
     if hit_count == 0:
         lines.append("NONE")
