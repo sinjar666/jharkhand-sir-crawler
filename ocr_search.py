@@ -53,6 +53,10 @@ class ScanConfig:
 class OpenCLStatus:
     usable: bool
     reasons: list[str]
+    tesseract_opencl: bool
+    clinfo_present: bool
+    clinfo_has_device: bool
+    render_node_present: bool
 
 
 def normalize_spaces(text: str) -> str:
@@ -95,8 +99,10 @@ def detect_opencl_status() -> OpenCLStatus:
 
     if shutil.which("clinfo") is None:
         reasons.append("clinfo is not installed")
+        clinfo_present = False
         clinfo_has_device = False
     else:
+        clinfo_present = True
         clinfo_proc = subprocess.run(
             ["clinfo", "-l"], capture_output=True, text=True, check=False
         )
@@ -110,7 +116,14 @@ def detect_opencl_status() -> OpenCLStatus:
         reasons.append("/dev/dri/renderD128 not found")
 
     usable = has_opencl_in_tesseract and clinfo_has_device and render_node.exists()
-    return OpenCLStatus(usable=usable, reasons=reasons)
+    return OpenCLStatus(
+        usable=usable,
+        reasons=reasons,
+        tesseract_opencl=has_opencl_in_tesseract,
+        clinfo_present=clinfo_present,
+        clinfo_has_device=clinfo_has_device,
+        render_node_present=render_node.exists(),
+    )
 
 
 def get_page_count(pdf_path: Path) -> int:
@@ -326,7 +339,18 @@ def main() -> int:
             )
             for reason in status.reasons:
                 print(f"  - {reason}")
-            print("  - Suggested (Fedora): sudo dnf install -y clinfo intel-compute-runtime")
+            if not status.clinfo_present or not status.clinfo_has_device:
+                print("  - Suggested (Fedora runtime): sudo dnf install -y clinfo intel-compute-runtime ocl-icd")
+            if not status.render_node_present:
+                print("  - Suggested: ensure Intel iGPU render node exists and user can access /dev/dri/renderD128")
+            if not status.tesseract_opencl:
+                print(
+                    "  - Your distro tesseract appears CPU-only (no OpenCL in tesseract --version). "
+                    "Installing runtime packages alone will not enable GPU OCR for this binary."
+                )
+                print(
+                    "  - Options: use CPU mode (recommended) or build/install an OpenCL-enabled tesseract."
+                )
     else:
         print("OCR device: CPU (--intel-gpu not set)")
 
