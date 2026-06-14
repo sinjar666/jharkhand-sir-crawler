@@ -35,3 +35,26 @@ python crawler.py --start-part 43 --end-part 62 --output-dir ./pdfs
 ```
 
 Use `--headless` only if you can still provide captcha text from another source.
+
+## OCR Name Search (Hindi PDFs)
+
+Use this script to search Devanagari transliterations of "Gayatri" in downloaded PDFs.
+
+System packages required:
+
+```bash
+# Fedora/RHEL
+sudo dnf install -y tesseract tesseract-langpack-hin poppler-utils
+```
+
+Run OCR scan:
+
+```bash
+python ocr_search.py --pdf-dir ./pdfs --glob "part_*.pdf" --report ./ocr_report.txt
+```
+
+Add custom variant(s):
+
+```bash
+python ocr_search.py --variant "गायत्रि" --variant "गायत्री कुमारी"
+```
