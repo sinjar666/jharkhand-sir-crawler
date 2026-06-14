@@ -7,7 +7,7 @@ Configured selections:
 - Roll Type: `Electoral Roll 2003`
 - District: `14-East Singhbhum`
 - AC: `49-Jamshedpur West`
-- Parts: `43` to `62` (default)
+- Parts: `1` to `269` (default)
 
 PDF files are saved in `./pdfs` by default.
 
@@ -31,7 +31,7 @@ The script will show the browser window and ask you to type the captcha text for
 ## Optional Arguments
 
 ```bash
-python crawler.py --start-part 43 --end-part 62 --output-dir ./pdfs
+python crawler.py --start-part 1 --end-part 269 --output-dir ./pdfs
 ```
 
 Use `--headless` only if you can still provide captcha text from another source.
@@ -82,4 +82,17 @@ Run:
 
 ```bash
 python ocr_search_pati.py --pdf-dir ./pdfs --glob "part_*.pdf" --report ./results_pati.txt
+```
+
+## OCR Search With Sambandh=पिता And I S Rao
+
+This script is a specialized copy that searches for records where:
+- Gayatri transliteration appears
+- relation token includes `पिता`
+- I S Rao transliterations (with fuzzy matching) appear in related context (column-heuristic)
+
+Run:
+
+```bash
+python ocr_search_pita.py --pdf-dir ./pdfs --glob "part_*.pdf" --report ./results_pita.txt
 ```

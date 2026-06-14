@@ -25,6 +25,10 @@ DEFAULT_VARIANTS = [
     "गायतरी",
     "गायत्री देवी",
     "गयात्री देवी",
+    "गायत्राइ",
+    "गायत्राए",
+    "गायत्राई",
+    "गायत्रेई",
 ]
 
 # Broad fuzzy pattern for OCR noise around Gayatri-like spellings.

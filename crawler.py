@@ -218,8 +218,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Download Jharkhand electoral roll PDFs for selected district/AC/parts."
     )
-    parser.add_argument("--start-part", type=int, default=43, help="Starting part number")
-    parser.add_argument("--end-part", type=int, default=62, help="Ending part number")
+    parser.add_argument("--start-part", type=int, default=1, help="Starting part number")
+    parser.add_argument("--end-part", type=int, default=269, help="Ending part number")
     parser.add_argument(
         "--output-dir",
         type=Path,
